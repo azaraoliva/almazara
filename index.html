@@ -16564,6 +16564,8 @@ const CONEXION = (window.almazara && window.almazara.conexion) || window.ALM_WEB
 const SIN_CONEXION_EN_PROGRAMA = !!(window.almazara && !(CONEXION && CONEXION.url));
 const REAL = (() => {
   if (!CONEXION || !CONEXION.url) return null;
+  const pie = document.querySelector('.side .foot');
+  if (pie) pie.textContent = 'Conectado a la base online. Los datos son los reales.';
   const NUBE = crearNube(CONEXION);
   const CADA_MS = { guardar: 1500, leerCambios: 3000, reintentoSinConexion: 5000 };
   const R = {
