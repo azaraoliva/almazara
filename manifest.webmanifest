@@ -1,0 +1,16 @@
+{
+  "name": "Sistema Almazara Demaldé",
+  "short_name": "Almazara",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f5ef",
+  "theme_color": "#2f3a1f",
+  "icons": [
+    {
+      "src": "icono.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
