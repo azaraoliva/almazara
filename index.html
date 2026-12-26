@@ -2018,7 +2018,7 @@ D.permNames = {
   recepcion: 'Remitos de aceituna',
   planta: 'Molienda, tanques, filtrado, envasado',
   ventas: 'Ventas y despachos',
-  cuentas: 'Retiros y traspasos',
+  cuentas: 'Retiros, traspasos, compras y pagos de facturas',
   precios: 'Modificar precios de venta, descuentos y precios de insumos',
   costos: 'Ver costos y márgenes',
   anular: 'Anular documentos',
@@ -2077,7 +2077,10 @@ D.tanques = [
 const TK = n => D.tanques.find(t => t.n === n) || (D.tanquesBaja || []).find(t => t.n === n);
 const tN = t => (t ? t.cod : '—');
 const TKc = c => D.tanques.find(t => nrmTk(t.cod) === nrmTk(c));
-const nrmTk = s => String(s || '').trim().toUpperCase();
+const nrmTk = s =>
+  String(s || '')
+    .trim()
+    .toUpperCase();
 D.tanquesBaja = [];
 
 D.movA = [];
@@ -3483,6 +3486,8 @@ const deny = p => {
   return true;
 };
 const guard = p => (can(p) ? false : deny(p));
+/** Como guard, pero alcanza con tener uno de los permisos de la lista. */
+const guardAlguno = ps => (ps.some(can) ? false : deny(ps[0]));
 const lockBtn = (p, label, act, cls = '') =>
   `<button class="btn ${cls} ${can(p) ? '' : 'lock'}" data-act="${act}" data-perm="${p}">${can(p) ? '' : ic('lock')}${label}</button>`;
 const LOG_HOOKS = []; // funciones que se enteran de cada acción registrada (por ejemplo, los avisos al celular)
@@ -3694,6 +3699,7 @@ function modal(title, body, { ok = 'Guardar', wide = false, onOk = null, okPerm 
   closeModal();
   MODAL_CANCEL = onCancel;
   document.body.appendChild(o);
+  marcarBloqueados(o);
   const f = o.querySelector('input,select,textarea');
   if (f) f.focus();
 }
@@ -3881,6 +3887,7 @@ function render() {
     console.error(e);
   }
   $('#content').innerHTML = html;
+  marcarBloqueados($('#content'));
   $('#app').classList.remove('open');
   if (P[ROUTE].after) P[ROUTE].after();
   document.title = (TITLES[ROUTE] || 'Sistema') + ' · Almazara Demaldé';
@@ -3893,7 +3900,7 @@ const tabs = (key, list) => {
 };
 const curTab = (key, def) => S.tab[key] || def;
 const denied = p =>
-  `<div class="card denied">${ic('lock')}<h2>Sin permiso</h2><p class="muted">El rol <b>${D.roles[S.user.rol].n}</b> no puede ver esta pantalla (${esc(D.permNames[p])}). Cambiá de usuario arriba a la derecha para probar otro rol.</p></div>`;
+  `<div class="card denied">${ic('lock')}<h2>Sin permiso</h2><p class="muted">El rol <b>${D.roles[S.user.rol].n}</b> no puede ver esta pantalla (${esc(D.permNames[p])}).${typeof REAL !== 'undefined' && REAL ? ' Si lo necesitás, pedíselo al administrador.' : ' Cambiá de usuario arriba a la derecha para probar otro rol.'}</p></div>`;
 
 // ---- Acciones (delegación de eventos) ----
 const A = {};
@@ -3921,6 +3928,7 @@ document.addEventListener('click', e => {
     deny(d.perm);
     return;
   }
+  if (negarAccion(d.act)) return; // tabla de permisos: nucleo/permisos.js
   if (A[d.act]) {
     e.preventDefault();
     A[d.act](d, b);
@@ -3937,6 +3945,7 @@ document.addEventListener('input', e => {
 document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target;
+  if (f.dataset.form && negarAccion(f.dataset.form)) return;
   if (f.dataset.form && A[f.dataset.form] && reqCheck(f)) A[f.dataset.form](f.dataset, f);
 });
 document.addEventListener('keydown', e => {
@@ -3961,6 +3970,113 @@ CH.user = t => {
 };
 A.menu = () => $('#app').classList.toggle('open');
 window.addEventListener('hashchange', route);
+
+// ===== nucleo/permisos.js =====
+// =====================================================================================
+// Permisos por acción · tabla única
+// -------------------------------------------------------------------------------------
+// Cada botón del sistema tiene un "data-act" (el nombre de la acción). Acá se dice qué permiso hace falta
+// para cada acción. Con un permiso alcanza; una lista quiere decir "cualquiera de estos".
+//   - Al tocar un botón sin permiso, se avisa y no se hace nada (ver el manejador de clics en nucleo.js).
+//   - Los botones sin permiso se muestran con candado (marcarBloqueados, se llama después de cada pantalla y
+//     cada ventana).
+// Para cambiar quién puede hacer algo: cambiar esta tabla (y, si es un rol, los permisos del rol).
+// Los nombres de los permisos están en D.permNames. Las acciones que no figuran acá las puede usar cualquiera
+// que vea la pantalla (por ejemplo: filtros, imprimir, exportar), salvo que la acción tenga un control propio
+// que depende del dato (por ejemplo, editar precios dentro de una tabla).
+// =====================================================================================
+const PERMISOS_ACCION = {
+  // Agenda, tareas y vencimientos
+  evNew: 'cargar',
+  taskNew: 'cargar',
+  taskMv: 'cargar',
+  tipAdd: 'catalogos',
+  vtoNew: 'cuentas',
+  payOne: 'cuentas',
+  payAll: 'cuentas',
+  // Comercial
+  venEst: 'ventas',
+  consNew: 'ventas',
+  consRend: 'ventas',
+  ccPay: 'ventas',
+  ccAnu: 'anular',
+  ccPlazoGen: 'plazos',
+  ccPlazoCli: 'plazos',
+  vVenc: 'plazos',
+  envPreciosGuardar: 'precios',
+  vapNew: ['ventas', 'cuentas'],
+  // Planta e insumos
+  insNew: ['planta', 'cuentas'],
+  compNew: ['planta', 'cuentas'],
+  insTr: ['planta', 'cuentas'],
+  prodNew: 'precios',
+  packNew: 'planta',
+  llTr: ['planta', 'ventas'],
+  // Costos y precios
+  apRev: 'precios',
+  apDesc: 'precios',
+  ceNew: 'costoElab',
+  ceEdit: 'costoElab',
+  ceAnu: 'costoElab',
+  ceRest: 'costoElab',
+  ceAgenda: 'costoElab',
+  ceApply: 'costoElab',
+  // Control, personas y catálogos
+  invNew: 'cargar',
+  catAdd: 'usuarios',
+  perNew: 'cargar',
+  perEdit: 'cargar',
+  finNew: 'cargar',
+  depNew: 'depositos',
+  depRen: 'depositos',
+  depDel: 'depositos',
+  depRest: 'depositos',
+  // Temporada, productores y tanques
+  retNew: 'cuentas',
+  mtBulk: 'mantenimiento',
+  mtCobrar: 'mantenimiento',
+  mtAnular: 'anular',
+  tpDel: 'temporadas',
+  tpRest: 'temporadas',
+  remQP: 'recepcion',
+  remQF: 'recepcion',
+  prEdit: 'cuentas',
+  prPrep: ['planta', 'cuentas'],
+  prCanc: 'cuentas',
+  tkRen: 'tanques'
+};
+
+/** Quién ve la auditoría y "Lo que se hizo en el día" (la base tampoco se la manda a los demás). */
+const PERMISO_AUDITORIA = 'usuarios';
+
+/** Permisos que pide una acción (lista), o null si no pide ninguno. */
+function permisosDe(act) {
+  const p = PERMISOS_ACCION[act];
+  return p ? [].concat(p) : null;
+}
+
+/** ¿El usuario actual puede usar la acción? */
+function puedeAccion(act) {
+  const ps = permisosDe(act);
+  return !ps || ps.some(can);
+}
+
+/** Si no puede, avisa y devuelve true (para cortar). */
+function negarAccion(act) {
+  if (puedeAccion(act)) return false;
+  return deny(permisosDe(act)[0]);
+}
+
+/** Pone candado a los botones de acciones que el usuario no puede usar. */
+function marcarBloqueados(raiz) {
+  if (!raiz) return;
+  raiz.querySelectorAll('[data-act]').forEach(b => {
+    if (b.classList.contains('lock') || puedeAccion(b.dataset.act)) return;
+    b.classList.add('lock');
+    b.title = 'Tu rol no tiene permiso para esto';
+    if (b.tagName === 'BUTTON') b.insertAdjacentHTML('afterbegin', ic('lock'));
+  });
+}
 
 // ===== modulos/general.js =====
 // ===== Pantallas generales =====
@@ -5073,7 +5189,6 @@ function envPreciosHtml() {
  ${ed ? '<div style="margin-top:12px"><button class="btn pri" data-act="envPreciosGuardar">Guardar precios para productores</button></div>' : '<p class="note">Solo un administrador puede cambiar estos precios.</p>'}`;
 }
 A.envPreciosGuardar = () => {
-  if (guard('precios')) return;
   const cambios = [];
   const set = (i, k, v) => {
     if (String(i[k] ?? '') !== String(v ?? '')) {
@@ -7546,7 +7661,6 @@ A.mtSelAll = d => {
   render();
 };
 A.mtBulk = () => {
-  if (guard('mantenimiento')) return;
   const v = fv('mt_bulk');
   if (v === '' || +v < 0 || +v > 100) {
     toast('Escribí un % válido.', true);
@@ -7567,7 +7681,6 @@ A.mtReset = () => {
   render();
 };
 A.mtCobrar = () => {
-  if (guard('mantenimiento')) return;
   const anio = mtYear();
   const rs = mtRows().filter(r => r.sel);
   if (!rs.length) {
@@ -7658,7 +7771,6 @@ A.mtVer = d => {
   );
 };
 A.mtAnular = d => {
-  if (guard('anular')) return;
   const c = D.mant.cobros.find(x => x.id === d.id);
   modal(
     'Anular cobro ' + c.id,
@@ -7714,7 +7826,6 @@ function tpNoBorrar(t) {
   return '';
 }
 A.tpDel = d => {
-  if (guard('temporadas')) return;
   const t = D.temporadas.find(x => x.id === +d.id);
   const w = tpNoBorrar(t);
   if (w) {
@@ -7743,7 +7854,6 @@ A.tpDel = d => {
   );
 };
 A.tpRest = d => {
-  if (guard('temporadas')) return;
   const i = D.tempBorradas.findIndex(b => b.t.id === +d.id);
   const b = D.tempBorradas[i];
   if (D.temporadas.some(t => t.id === b.t.id)) {
@@ -7794,7 +7904,6 @@ const varChecks = cls =>
     )
     .join('');
 A.remQP = () => {
-  if (guard('recepcion')) return;
   const snap = remSnap();
   modal(
     'Nuevo productor (alta rápida)',
@@ -7871,7 +7980,6 @@ A.remQP = () => {
   );
 };
 A.remQF = () => {
-  if (guard('recepcion')) return;
   const snap = remSnap();
   const pid = +(fv('r_prod') || S.filt.np || 0);
   const p = per(pid);
@@ -8088,7 +8196,6 @@ A.prNew = d => {
   CH.prDia($('#pr_f'));
 };
 A.prEdit = d => {
-  if (guard('cuentas')) return;
   const x = D.pedRet.find(p => p.id === d.id);
   modal('Modificar pedido ' + x.id, prForm(x), {
     wide: true,
@@ -8130,7 +8237,6 @@ A.prSetDia = d => {
   CH.prDia($('#pr_f'));
 };
 A.prPrep = d => {
-  if (guard('cargar')) return;
   const x = D.pedRet.find(p => p.id === d.id);
   x.estado = 'Preparado';
   x.prepF = HOY;
@@ -8172,7 +8278,6 @@ function prDone(pid, rt, l) {
   log('Entregó pedido de retiro', x.id + ' → ' + rt);
 }
 A.prCanc = d => {
-  if (guard('cuentas')) return;
   const x = D.pedRet.find(p => p.id === d.id);
   modal(
     'Cancelar pedido ' + x.id,
@@ -8308,7 +8413,6 @@ P.pedretiro = () => {
 const tkNombreUsado = (nom, exceptoN) =>
   [...D.tanques, ...D.tanquesBaja].some(t => t.n !== exceptoN && nrmTk(t.cod) === nrmTk(nom));
 A.tkRen = d => {
-  if (guard('tanques')) return;
   const t = TK(+d.n);
   modal(
     'Cambiar nombre del tanque ' + tN(t),
@@ -10240,7 +10344,6 @@ function ccApplyHtml(cli, monto) {
     : '<p class="muted">Este cliente no tiene ventas pendientes de pago.</p>';
 }
 A.ccPay = d => {
-  if (guard('ventas')) return;
   const cs = ccClientes().filter(x => x.s > 0);
   if (!(d && d.c) && !cs.length && !ccCliList().length)
     return toast('Todavía no hay clientes con cuenta corriente.', true);
@@ -10354,7 +10457,6 @@ A.ccTodo = () => {
   CH.ccPayM($('#cp_m'));
 };
 A.ccAnu = d => {
-  if (guard('anular')) return;
   const c = D.cobros.find(x => x.id === d.id);
   modal(
     'Anular pago ' + c.id,
@@ -10378,7 +10480,6 @@ A.ccAnu = d => {
 };
 
 A.ccPlazoGen = () => {
-  if (guard('plazos')) return;
   modal(
     'Plazo de pago general',
     inp('pg_d', 'Días desde la venta', D.ccPlazo, 'number', 'full', 'min="0"') +
@@ -10399,7 +10500,6 @@ A.ccPlazoGen = () => {
   );
 };
 A.ccPlazoCli = d => {
-  if (guard('plazos')) return;
   const p = per(+d.c);
   const v = fv('cc_pz');
   if (v !== '' && !(+v >= 0)) {
@@ -10414,7 +10514,6 @@ A.ccPlazoCli = d => {
   render();
 };
 A.vVenc = d => {
-  if (guard('plazos')) return;
   const v = D.ventas.find(x => x.id === d.id);
   modal(
     'Cambiar vencimiento de ' + v.id,
@@ -11034,7 +11133,6 @@ P.catalogos = () => {
   );
 };
 A.catAdd = d => {
-  if (guard('usuarios')) return;
   const v = fv('cat_' + d.k).trim();
   if (!v) return;
   D[d.k].push(v);
@@ -11210,7 +11308,6 @@ function perSave(p, kind) {
   toast(KIND[kind] + (isNew ? ' creado: ' : ' actualizado: ') + p.n + '.');
 }
 A.perNew = d => {
-  if (guard('cargar')) return;
   const k = (d && d.k) || 'productor';
   modal('Nuevo ' + KIND[k].toLowerCase(), perForm(null, k), {
     wide: true,
@@ -11263,15 +11360,16 @@ P.usuarios = () => {
     head(
       'Usuarios y permisos',
       'Cada usuario tiene un rol. Los permisos de cada rol se pueden ajustar.',
-      `<button class="btn pri" data-act="usrNew">Nuevo usuario</button>`
+      esSU() ? `<button class="btn pri" data-act="usrNew">Nuevo usuario</button>` : ''
     ) +
-    `<div class="card flush" style="margin-bottom:16px"><div class="tw"><table><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Activo</th></tr></thead><tbody>${D.usuarios
+    (esSU() ? '' : `<p class="note">${SOLO_SU_USUARIOS}</p>`) +
+    `<div class="card flush" style="margin-bottom:16px"><div class="tw"><table><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th></th></tr></thead><tbody>${D.usuarios
       .map(
         u =>
           `<tr><td><b>${esc(u.n)}</b></td><td>${u.u}</td><td><select data-ch="usrRol" data-id="${u.id}" aria-label="Rol de ${esc(u.n)}">${opt(
             Object.entries(D.roles).map(([k, r]) => [k, r.n]),
             u.rol
-          )}</select></td><td><input type="checkbox" ${u.act ? 'checked' : ''} data-ch="usrAct" data-id="${u.id}" aria-label="Activo"></td></tr>`
+          )}</select></td><td>${u.act === false ? tag('Dado de baja', 'bad') : tag('Activo', 'ok')}</td><td class="nw" style="text-align:right">${esSU() && u.id !== S.user.id ? `<button class="btn sm ghost" data-act="usrBaja" data-id="${u.id}">${u.act === false ? 'Reactivar' : 'Dar de baja'}</button>` : ''}</td></tr>`
       )
       .join('')}</tbody></table></div></div>
  <div class="card flush"><div class="ch"><h2>Permisos por rol</h2><div class="r muted small">Los cambios se aplican al instante. Probalo cambiando de usuario arriba.</div></div><div class="tw"><table class="perm"><thead><tr><th>Permiso</th>${Object.values(
@@ -11297,10 +11395,77 @@ CH.usrRol = t => {
   log('Cambió rol de usuario', u.n + ' → ' + D.roles[u.rol].n);
   toast('Rol actualizado.');
 };
-CH.usrAct = t => {
-  const u = D.usuarios.find(x => x.id === +t.dataset.id);
-  u.act = t.checked;
-  log(u.act ? 'Activó usuario' : 'Desactivó usuario', u.n + ' (su historial se conserva)');
+// ---- Altas y bajas de usuarios: solo el superusuario, y la baja con varias verificaciones ----
+const SOLO_SU_USUARIOS = 'Solo el superusuario puede crear usuarios o darlos de baja.';
+const soloSU = () => {
+  if (esSU()) return false;
+  toast(SOLO_SU_USUARIOS, true);
+  return true;
+};
+/**
+ * Pide las verificaciones para dar de baja (o reactivar) a un usuario y, si todo está bien, llama
+ * hacer(motivo). Lo usan el simulador y el programa conectado (pantallas-instalado.js).
+ * Verificaciones de la baja: no a uno mismo ni al superusuario; muestra lo que tiene pendiente y si está
+ * conectado; motivo obligatorio; casilla "entiendo"; y escribir su usuario para confirmar.
+ * extra: { conectado: true/false } si se sabe.
+ */
+function confirmarBajaUsuario(u, hacer, extra = {}) {
+  if (soloSU()) return;
+  if (u.su) return toast('El superusuario no se puede dar de baja.', true);
+  if (u.id === S.user.id) return toast('No podés darte de baja a vos mismo.', true);
+  if (u.act === false) {
+    return modal(
+      'Reactivar a ' + u.n,
+      `<p>Va a poder volver a ingresar con su usuario <b>${esc(u.u)}</b> y su clave, con el rol <b>${esc(D.roles[u.rol]?.n || u.rol)}</b>.</p>${u.bajaF ? `<p class="small muted">Dado de baja el ${fd(u.bajaF)} por ${esc(u.bajaU || '')}: ${esc(u.bajaM || '')}</p>` : ''}${inp('ub_m', 'Motivo de la reactivación', '')}`,
+      {
+        ok: 'Reactivar',
+        onOk: () => {
+          if (!fv('ub_m')) return (toast('Escribí el motivo.', true), false);
+          return hacer(fv('ub_m'));
+        }
+      }
+    );
+  }
+  const pend = D.tareas.filter(t => !t.borrada && t.estado !== 'Hecha' && t.resp === u.n);
+  const avisos = [
+    extra.conectado ? `<li><b>Está conectado ahora:</b> se le va a cerrar la sesión en el momento.</li>` : '',
+    pend.length
+      ? `<li>Tiene <b>${pend.length} tarea${pend.length > 1 ? 's' : ''} sin terminar</b> a su cargo (${pend
+          .slice(0, 3)
+          .map(t => esc(t.t))
+          .join(', ')}${pend.length > 3 ? '…' : ''}). Reasignalas en Tareas.</li>`
+      : ''
+  ].join('');
+  modal(
+    'Dar de baja a ' + u.n,
+    `<p>No va a poder ingresar más al sistema. Lo que cargó y su historial en la auditoría quedan guardados, y se lo puede reactivar más adelante.</p>${avisos ? `<ul class="list">${avisos}</ul>` : ''}<div class="form">${inp('ub_m', 'Motivo de la baja', '')}</div>
+     <label style="display:flex;gap:8px;align-items:flex-start;margin:12px 0"><input type="checkbox" id="ub_ok"> <span>Entiendo que <b>${esc(u.n)}</b> no va a poder ingresar más.</span></label>
+     <div class="form">${inp('ub_u', 'Para confirmar, escribí su usuario: ' + u.u, '', 'text', '', 'autocomplete="off"')}</div>`,
+    {
+      ok: 'Dar de baja',
+      onOk: () => {
+        if (!fv('ub_m')) return (toast('Escribí el motivo de la baja.', true), false);
+        if (!$('#ub_ok').checked) return (toast('Marcá la casilla para confirmar.', true), false);
+        if (fv('ub_u').trim().toLowerCase() !== String(u.u).toLowerCase())
+          return (toast('El usuario que escribiste no coincide con ' + u.u + '.', true), false);
+        return hacer(fv('ub_m'));
+      }
+    }
+  );
+}
+/** Deja anotado en el usuario y en la auditoría el cambio de estado. */
+function registrarBajaUsuario(u, activo, motivo) {
+  u.act = activo;
+  if (activo) Object.assign(u, { altaF: HOY, altaU: S.user.n, altaM: motivo });
+  else Object.assign(u, { bajaF: HOY, bajaU: S.user.n, bajaM: motivo });
+  log(activo ? 'Reactivó usuario' : 'Dio de baja usuario', u.n + ' – ' + motivo);
+}
+A.usrBaja = d => {
+  const u = D.usuarios.find(x => x.id === +d.id);
+  confirmarBajaUsuario(u, motivo => {
+    registrarBajaUsuario(u, u.act === false, motivo);
+    toast(u.act ? 'Usuario reactivado.' : 'Usuario dado de baja: ya no puede ingresar.');
+  });
 };
 CH.perm = t => {
   const r = D.roles[t.dataset.r];
@@ -11309,6 +11474,7 @@ CH.perm = t => {
   log('Cambió permisos', r.n + ': ' + D.permNames[t.dataset.p] + (t.checked ? ' habilitado' : ' quitado'));
 };
 A.usrNew = () =>
+  soloSU() ||
   modal(
     'Nuevo usuario',
     `<div class="form">${inp('us_n', 'Nombre y apellido', '')}${inp('us_u', 'Usuario', '')}${sel(
@@ -11332,6 +11498,7 @@ A.usrNew = () =>
 
 // ---- Auditoría ----
 P.auditoria = () => {
+  if (!can(PERMISO_AUDITORIA)) return head('Auditoría') + denied(PERMISO_AUDITORIA);
   const fu = S.filt.au || '';
   const q = (S.filt.aq || '').toLowerCase();
   const rows = D.audit.filter(a => (!fu || a.u === fu) && (!q || (a.a + ' ' + a.d).toLowerCase().includes(q)));
@@ -11427,7 +11594,6 @@ const depName = (k, v, old) => {
   return v;
 };
 A.depNew = d => {
-  if (guard('depositos')) return;
   const k = d.k;
   modal('Nuevo depósito de ' + DEPK[k].u, inp('dp_n', 'Nombre', '', 'text', 'full', 'placeholder="ej. Depósito 2"'), {
     ok: 'Crear depósito',
@@ -11467,7 +11633,6 @@ function depRename(k, old, v) {
   if (S.tab.ll === old) S.tab.ll = v;
 }
 A.depRen = d => {
-  if (guard('depositos')) return;
   const k = d.k,
     old = d.u;
   modal(
@@ -11488,7 +11653,6 @@ A.depRen = d => {
   );
 };
 A.depDel = d => {
-  if (guard('depositos')) return;
   const k = d.k,
     u = d.u;
   if (depStock(k, u) > 0) {
@@ -11521,7 +11685,6 @@ A.depDel = d => {
   );
 };
 A.depRest = d => {
-  if (guard('depositos')) return;
   const k = d.k,
     u = d.u;
   if (D[DEPK[k].arr].includes(u)) return;
@@ -13124,6 +13287,7 @@ R.auditoria = {
     F.txt('q', 'Contiene el texto', '')
   ],
   b(f) {
+    if (!can(PERMISO_AUDITORIA)) return [{ note: 'La auditoría la ve solo el administrador.' }];
     const q = f.q.toLowerCase();
     const as = D.audit.filter(
       a => (!f.u || a.u === f.u) && inR(a.f, f.desde, f.hasta) && (!q || (a.a + ' ' + a.d).toLowerCase().includes(q))
@@ -13681,7 +13845,6 @@ function apBanner() {
     )}</ul>${can('precios') ? '' : '<div class="small" style="margin-top:6px">Solo un usuario con permiso de precios puede aceptar el cambio. Hasta entonces el costo del insumo sigue en el precio anterior.</div>'}</div>`;
 }
 A.apRev = d => {
-  if (guard('precios')) return;
   const a = D.alertasPrecio.find(x => x.id === d.id);
   const i = D.insumos.find(x => x.id === a.ins);
   const pc = (a.nuevo / a.ant - 1) * 100;
@@ -13701,7 +13864,6 @@ A.apRev = d => {
   });
 };
 A.apDesc = d => {
-  if (guard('precios')) return;
   const a = D.alertasPrecio.find(x => x.id === d.id);
   const i = D.insumos.find(x => x.id === a.ins);
   modal(
@@ -13846,7 +14008,6 @@ function ceForm(g) {
   )}${inp('cg_d', 'Detalle', g.desc, 'text', 'full', 'placeholder="ej. Sueldos marzo a noviembre"')}${inp('cg_m', 'Monto ($)', g.monto, 'number')}${inp('cg_f', 'Fecha', g.fecha, 'date')}</div><p class="note">Las categorías "Aceituna comprada" y "Aceite comprado a terceros" forman el costo del aceite; el resto, el costo de elaboración. Los montos sin IVA.</p>`;
 }
 A.ceNew = () => {
-  if (guard('costoElab')) return;
   const id = ceT();
   modal('Agregar gasto · temporada ' + id, ceForm(), {
     onOk: () => {
@@ -13871,7 +14032,6 @@ A.ceNew = () => {
   });
 };
 A.ceEdit = d => {
-  if (guard('costoElab')) return;
   const id = ceT();
   const g = D.costoTemp[id].gastos.find(x => x.id === +d.g);
   modal('Modificar gasto', ceForm(g), {
@@ -13888,7 +14048,6 @@ A.ceEdit = d => {
   });
 };
 A.ceAnu = d => {
-  if (guard('costoElab')) return;
   const id = ceT();
   const g = D.costoTemp[id].gastos.find(x => x.id === +d.g);
   g.anulado = true;
@@ -13898,7 +14057,6 @@ A.ceAnu = d => {
   render();
 };
 A.ceRest = d => {
-  if (guard('costoElab')) return;
   const id = ceT();
   const g = D.costoTemp[id].gastos.find(x => x.id === +d.g);
   g.anulado = false;
@@ -13906,7 +14064,6 @@ A.ceRest = d => {
   render();
 };
 A.ceAgenda = () => {
-  if (guard('costoElab')) return;
   const id = ceT();
   const tp = D.temporadas.find(t => t.id === id);
   const hasta = tp.ci || HOY;
@@ -13965,7 +14122,6 @@ A.ceAgenda = () => {
 };
 CH.ceAgAll = t => document.querySelectorAll('.ce_ev').forEach(e => (e.checked = t.checked));
 A.ceApply = () => {
-  if (guard('costoElab')) return;
   const id = ceT();
   const c = ceCalc(id);
   const a = Math.round(+fv('ce_a')),
@@ -14792,6 +14948,7 @@ function resumenDia(f, usuario) {
 }
 
 P.resumendia = () => {
+  if (!can(PERMISO_AUDITORIA)) return head('Lo que se hizo en el día') + denied(PERMISO_AUDITORIA);
   S.rd = S.rd || { f: HOY, u: '' };
   const r = resumenDia(S.rd.f, S.rd.u);
   const usuarios = [...new Set(D.audit.filter(a => String(a.f).startsWith(S.rd.f)).map(a => a.u))].sort();
@@ -14910,6 +15067,7 @@ R.resumendia = {
   t: 'Lo que se hizo en el día',
   f: [{ k: 'dia', l: 'Día', type: 'date', def: () => (S.rd ? S.rd.f : HOY) }],
   b(f) {
+    if (!can(PERMISO_AUDITORIA)) return [{ note: 'Este resumen lo ve solo el administrador.' }];
     const dia = f.dia || HOY;
     const r = resumenDia(dia, S.rd ? S.rd.u : '');
     const s = [];
@@ -16513,7 +16671,8 @@ const crearNube = ({ url, clave }) => {
         p_clave: claveU,
         p_clave_backup: claveBackup
       }),
-    ingresar: (usuario, claveU) => llamar('alm_ingresar', { p_usuario: usuario, p_clave: claveU }),
+    ingresar: (usuario, claveU, equipo) =>
+      llamar('alm_ingresar', { p_usuario: usuario, p_clave: claveU, p_equipo: equipo }),
     yo: tok => llamar('alm_yo', { p_token: tok }),
     ping: tok => llamar('alm_ping', { p_token: tok }),
     salir: tok => llamar('alm_salir', { p_token: tok }),
@@ -16641,7 +16800,7 @@ const REAL = (() => {
     $('#lgf').onsubmit = async e => {
       e.preventDefault();
       try {
-        const j = await NUBE.ingresar(fv('lg_u'), fv('lg_p'));
+        const j = await NUBE.ingresar(fv('lg_u'), fv('lg_p'), descripcionEquipo());
         R.tok = j.token;
         sessionStorage.setItem('alm_tok', j.token);
         R.me = j.user;
@@ -16671,10 +16830,41 @@ const REAL = (() => {
       }
     };
   };
+  /** Desde dónde se entra (queda en la auditoría): computadora con el programa, celular o navegador. */
+  function descripcionEquipo() {
+    if (window.almazara)
+      return 'Programa de Windows' + (window.almazara.equipo ? ' · PC ' + window.almazara.equipo : '');
+    const ua = navigator.userAgent;
+    const disp = /iPhone|iPad/.test(ua)
+      ? 'iPhone/iPad'
+      : /Android/.test(ua)
+        ? 'Celular Android'
+        : /Windows/.test(ua)
+          ? 'Navegador en Windows'
+          : /Mac/.test(ua)
+            ? 'Navegador en Mac'
+            : 'Navegador';
+    return disp + ' · página web';
+  }
   // ---------- datos ----------
   const setD = nd => {
     for (const k of Object.keys(D)) delete D[k];
     Object.assign(D, nd);
+    // La auditoría completa la manda la base solo a quien puede verla; los demás anotan lo suyo y nada más.
+    if (!Array.isArray(D.audit)) D.audit = [];
+    ordenarAuditoria();
+  };
+  // Más nueva primero (los registros llegan de varias computadoras y de la base en distinto orden).
+  // Reordenar no genera cambios para guardar: la lista se compara por id.
+  // Los registros viejos sin número reciben uno fijo sacado de su contenido (el mismo en todas las computadoras).
+  const ordenarAuditoria = () => {
+    for (const a of D.audit) if (a && a.id == null) a.id = 'h' + huella(a.f + '|' + a.u + '|' + a.a + '|' + a.d);
+    D.audit.sort((x, y) => String(y.f).localeCompare(String(x.f)));
+  };
+  const huella = s => {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
   };
   const snapAll = () => {
     R.snap = {};
@@ -16717,6 +16907,48 @@ const REAL = (() => {
     route();
   };
   // diferencias -> operaciones
+  //
+  // Campos que se guardan como suma o resta (no como total): si dos usuarios cargan a la vez sobre el mismo
+  // registro, se suman los dos movimientos. Lista -> campos (un número, o un objeto de números como
+  // el stock por ubicación). Para agregar otro: sumarlo acá.
+  const CAMPOS_SUMABLES = { insumos: ['st'] };
+  const redondeo = n => Math.round(n * 1e6) / 1e6;
+  /** Diferencias numéricas de un campo sumable: [[ruta, delta], ...], o null si el campo no es sumable así. */
+  function deltasDe(f, a, b) {
+    if (typeof a === 'number' && typeof b === 'number') return [[[f], redondeo(b - a)]];
+    const esNums = o =>
+      o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every(v => typeof v === 'number');
+    if (!esNums(a) || !esNums(b) || Object.keys(a).some(k => !(k in b))) return null;
+    return Object.keys(b)
+      .filter(k => b[k] !== (a[k] || 0))
+      .map(k => [[f, k], redondeo(b[k] - (a[k] || 0))]);
+  }
+  /**
+   * Cambios de un registro que ya existía: los campos sumables van como suma/resta ("inc") y el resto campo
+   * por campo ("mrg", con cómo estaba antes). Así dos usuarios que tocan campos distintos no chocan, y si
+   * tocan el mismo campo la base avisa (AL409) en vez de pisarlo.
+   */
+  function opsElemento(p, ik, a, b) {
+    const sumables = (p.length === 1 && CAMPOS_SUMABLES[p[0]]) || [];
+    const v = {},
+      antes = {},
+      x = [],
+      d = [];
+    for (const f of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (JSON.stringify(a[f]) === JSON.stringify(b[f])) continue;
+      const ds = sumables.includes(f) && f in a && f in b ? deltasDe(f, a[f], b[f]) : null;
+      if (ds) d.push(...ds);
+      else {
+        antes[f] = a[f] === undefined ? null : a[f];
+        if (f in b) v[f] = b[f];
+        else x.push(f);
+      }
+    }
+    const ops = [];
+    if (d.length) ops.push({ p, t: 'inc', ik, id: b[ik], d });
+    if (Object.keys(v).length || x.length) ops.push({ p, t: 'mrg', ik, id: b[ik], v, x, a: antes });
+    return ops;
+  }
   function arrOps(p, a, b) {
     const ik = IDK[p[p.length - 1]] || 'id';
     const hasId = x => x && typeof x === 'object' && x[ik] != null;
@@ -16734,7 +16966,7 @@ const REAL = (() => {
       for (const x of b) {
         const o = om.get(x[ik]);
         if (o === undefined) ops.push({ p, t: 'add', v: x, ik });
-        else if (o !== JSON.stringify(x)) ops.push({ p, t: 'upd', v: x, ik });
+        else if (o !== JSON.stringify(x)) ops.push(...opsElemento(p, ik, JSON.parse(o), x));
       }
       for (const x of a) if (!nm.has(x[ik])) ops.push({ p, t: 'del', id: x[ik], ik });
       return ops;
@@ -16742,7 +16974,7 @@ const REAL = (() => {
     if (b.length >= a.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i])))
       return b.length > a.length ? [{ p, t: 'push', v: b.slice(a.length) }] : [];
     if (!a.length && b.every(hasId)) return b.map(x => ({ p, t: 'add', v: x, ik }));
-    return [{ p, t: 'set', v: b }];
+    return [{ p, t: 'set', v: b, a: a === undefined ? null : a }];
   }
   function diff(p, a, b, depth) {
     if (Array.isArray(a) && Array.isArray(b)) return arrOps(p, a, b);
@@ -16763,7 +16995,7 @@ const REAL = (() => {
       }
       return ops;
     }
-    return [{ p, t: 'set', v: b }];
+    return [{ p, t: 'set', v: b, a: a === undefined ? null : a }];
   }
   R.sync = async () => {
     if (R.busy || !R.me) return;
@@ -16793,10 +17025,7 @@ const REAL = (() => {
       R.setOff(false);
     } catch (e) {
       if (e.codigo === 'AL409') {
-        toast(
-          'Otro usuario cargó un dato con el mismo número al mismo tiempo. Se recargaron los datos: revisá y volvé a cargar lo último.',
-          true
-        );
+        toast(e.message + ' Se recargaron los datos: revisá y volvé a cargar lo último que hiciste.', true);
         await R.reload();
       } else if (e.codigo === 'AL403') {
         toast(e.message + ' Se recargaron los datos.', true);
@@ -16841,10 +17070,22 @@ const REAL = (() => {
     }
   };
   function applyLocal(ops) {
-    const ks = new Set();
+    const ks = new Set(ops.map(o => o.p[0]));
+    // La copia de referencia se actualiza aplicando las mismas operaciones (no copiando D), para no
+    // perder lo que el usuario cargó y todavía no se guardó.
+    const ref = {};
+    for (const k of ks) if (R.snap[k] !== undefined) ref[k] = JSON.parse(R.snap[k]);
+    aplicarOps(D, ops);
+    aplicarOps(ref, ops);
+    if (ks.has('audit')) ordenarAuditoria();
+    for (const k of ks) {
+      if (ref[k] === undefined) delete R.snap[k];
+      else R.snap[k] = JSON.stringify(ref[k]);
+    }
+  }
+  function aplicarOps(raiz, ops) {
     for (const o of ops) {
-      ks.add(o.p[0]);
-      let par = D;
+      let par = raiz;
       const p = o.p;
       for (let i = 0; i < p.length - 1; i++) {
         if (par[p[i]] == null || typeof par[p[i]] !== 'object') par[p[i]] = {};
@@ -16863,8 +17104,22 @@ const REAL = (() => {
         if (i >= 0) par[k][i] = o.v;
         else par[k].push(o.v);
       } else if (o.t === 'del') par[k] = (par[k] || []).filter(x => !(x && x[ik] === o.id));
+      else if (o.t === 'inc' || o.t === 'mrg') {
+        const el = (par[k] || []).find(x => x && x[ik] === o.id);
+        if (!el) continue;
+        if (o.t === 'inc')
+          for (const [ruta, delta] of o.d) {
+            let obj = el;
+            for (const r of ruta.slice(0, -1)) obj = obj[r] && typeof obj[r] === 'object' ? obj[r] : (obj[r] = {});
+            const u = ruta[ruta.length - 1];
+            obj[u] = redondeo((obj[u] || 0) + delta);
+          }
+        else {
+          Object.assign(el, o.v);
+          for (const f of o.x || []) delete el[f];
+        }
+      }
     }
-    for (const k of ks) R.snap[k] = JSON.stringify(D[k]);
   }
   R.safeRender = () => {
     const busy =
@@ -16958,6 +17213,13 @@ const REAL = (() => {
       `${forzar ? '<p>Es tu primer ingreso: cambiá la clave que te dieron por una tuya.</p>' : ''}<div class="form">${inp('pw_a', forzar ? 'Clave que te dieron' : 'Clave actual', '', 'password', 'full', 'autocomplete="current-password"')}${inp('pw_n', 'Clave nueva (mínimo 6)', '', 'password', '', 'autocomplete="new-password"')}${inp('pw_n2', 'Repetir clave nueva', '', 'password', '', 'autocomplete="new-password"')}</div>`,
       {
         ok: 'Guardar clave',
+        // En el primer ingreso no se puede seguir sin elegir clave: cerrar la ventana cierra la sesión.
+        onCancel: forzar
+          ? () => {
+              NUBE.salir(R.tok).catch(() => {});
+              R.expired('Para entrar tenés que elegir una clave propia.');
+            }
+          : null,
         onOk: () => {
           if (fv('pw_n') !== fv('pw_n2')) {
             toast('Las claves nuevas no coinciden.', true);
@@ -17136,8 +17398,9 @@ if (REAL) {
       head(
         'Usuarios y permisos',
         'Cada usuario entra con su usuario y su clave. La sesión se cierra sola después de 5 minutos sin actividad.',
-        `<button class="btn pri" data-act="usrNew">Nuevo usuario</button>`
+        S.user.su ? `<button class="btn pri" data-act="usrNew">Nuevo usuario</button>` : ''
       ) +
+      (S.user.su ? '' : `<p class="note">${SOLO_SU_USUARIOS}</p>`) +
       `<div class="card flush" style="margin-bottom:16px"><div class="tw"><table><thead><tr><th>Nombre</th><th>Usuario para ingresar</th><th>Rol</th><th>Estado</th><th></th></tr></thead><tbody>${D.usuarios
         .map(u => {
           const a = au(u.id);
@@ -17148,7 +17411,7 @@ if (REAL) {
                   Object.entries(D.roles).map(([k, r]) => [k, r.n]),
                   u.rol
                 )}</select>`
-          }</td><td>${u.act === false || (a && a.activo === false) ? tag('Dado de baja', 'bad') : tag('Activo', 'ok')}</td><td class="nw" style="text-align:right">${u.su && !S.user.su ? '' : `<button class="btn sm" data-act="usrClave" data-id="${u.id}">${a ? 'Nueva clave' : 'Crear clave'}</button>`} ${u.su ? '' : `<button class="btn sm ghost" data-act="usrBaja" data-id="${u.id}">${u.act === false ? 'Reactivar' : 'Dar de baja'}</button>`}</td></tr>`;
+          }</td><td>${u.act === false || (a && a.activo === false) ? tag('Dado de baja', 'bad') : tag('Activo', 'ok')}${a && a.conectado ? ' ' + tag('Conectado', 'ol') : ''}</td><td class="nw" style="text-align:right">${u.su && !S.user.su ? '' : `<button class="btn sm" data-act="usrClave" data-id="${u.id}">${a ? 'Nueva clave' : 'Crear clave'}</button>`} ${u.su || !S.user.su || u.id === S.user.id ? '' : `<button class="btn sm ghost" data-act="usrBaja" data-id="${u.id}">${u.act === false ? 'Reactivar' : 'Dar de baja'}</button>`}</td></tr>`;
         })
         .join('')}</tbody></table></div></div>` +
       P0()
@@ -17158,6 +17421,7 @@ if (REAL) {
     );
   };
   A.usrNew = () =>
+    soloSU() ||
     modal(
       'Nuevo usuario',
       `<div class="form">${inp('us_n', 'Nombre y apellido', '')}${inp('us_u', 'Usuario para ingresar', '', 'text', '', 'placeholder="ej. laura" autocomplete="off"')}${sel(
@@ -17211,17 +17475,25 @@ if (REAL) {
       }
     );
   };
+  // Baja y reactivación: las verificaciones están en confirmarBajaUsuario (modulos/control.js)
   A.usrBaja = d => {
     const u = D.usuarios.find(x => x.id === +d.id);
-    const act = u.act === false;
-    REAL.llamar('guardarUsuario', REAL.tok, { id: u.id, usuario: u.u, nombre: u.n, activo: act })
-      .then(() => {
-        u.act = act;
-        log(act ? 'Reactivó usuario' : 'Dio de baja usuario', u.n);
-        toast(act ? 'Usuario reactivado.' : 'Usuario dado de baja: ya no puede ingresar.');
-        render();
-      })
-      .catch(e => toast(e.message, true));
+    const activo = u.act === false;
+    confirmarBajaUsuario(
+      u,
+      motivo => {
+        REAL.llamar('guardarUsuario', REAL.tok, { id: u.id, usuario: u.u, nombre: u.n, activo })
+          .then(() => {
+            registrarBajaUsuario(u, activo, motivo);
+            closeModal();
+            toast(activo ? 'Usuario reactivado.' : 'Usuario dado de baja: ya no puede ingresar.');
+            render();
+          })
+          .catch(e => toast(e.message, true));
+        return false;
+      },
+      { conectado: !!(AUTH.find(a => a.id === u.id) || {}).conectado }
+    );
   };
   // ---- copias de seguridad de esta computadora ----
   let CFG = null;
@@ -17614,7 +17886,7 @@ if (REAL) {
   TITLES.avisos = 'Avisos al celular';
 }
 
-window.__sim={S,D,A,REAL,nowStr,render,totalFis,saldo,sumProd,repHtml,costoU,GRAN:()=>GRAN.pr};
+window.__sim={S,D,A,REAL,nowStr,render,totalFis,saldo,sumProd,repHtml,costoU,GRAN:()=>GRAN.pr,NAV,cancelModal,can};
 if(REAL)REAL.start();else if(SIN_CONEXION_EN_PROGRAMA)document.body.innerHTML='<div style="font-family:sans-serif;max-width:520px;margin:15vh auto;padding:24px;border:1px solid #ccc;border-radius:12px"><h2>Falta la conexión con la base online</h2><p>Tocá la tecla Alt → Sistema → Conexión con la base online y cargá la dirección y la clave pública de Supabase.</p></div>';else route();
 }
 </script>
